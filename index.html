@@ -38,6 +38,14 @@ nav button span{display:block;font-size:20px}
 nav button.on{background:#ede9fe;color:#6d28d9}
 #msg{position:fixed;left:14px;right:14px;top:calc(10px + env(safe-area-inset-top));max-width:402px;margin:0 auto;padding:12px;border-radius:14px;background:#2b2250;color:#fff;font-size:14px;display:none;z-index:9}
 .dot{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:6px}
+.grupo{display:flex;justify-content:space-between;align-items:baseline;margin:18px 4px 8px;font-size:15px}.grupo span{font-size:12px;font-weight:600;opacity:.65}
+.conta{background:#fff;color:#241b3a;border-radius:14px;padding:9px 12px;margin-bottom:7px;border-left:6px solid #f59e0b;box-shadow:0 2px 8px #0000000d}
+.conta.falta_lancar{border-left-color:#ef4444}.conta.paga{border-left-color:#22c55e;opacity:.75}.conta.cartao{border-left-color:#7c3aed}
+.conta .topo{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.conta .valor{white-space:nowrap;font-size:16px}
+.conta .botoes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;margin-top:4px}.conta .botoes button{padding:6px 10px;font-size:12px;margin:0;min-height:32px}.conta .botoes input{width:130px;margin:0}
+.conta button.leve,.item button.leve{background:transparent;opacity:.7}
+.conta details{margin-top:10px}.conta summary{cursor:pointer;font-size:13px;font-weight:700;color:#7c3aed}
+.item{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #f0ecfa;font-size:14px}
 </style>
 </head>
 <body>
@@ -74,18 +82,21 @@ async function ler(t){let tudo=[],i=0;for(;;){const p=await ok(sb.from(t).select
 async function carregar(){const r=await Promise.all(TAB.map(ler));TAB.forEach((t,i)=>D[t]=r[i])}
 /* cria no mês as contas fixas e variáveis que ainda não existem (até o mês que vem) */
 async function gerar(){if(mes>somaMes(hoje().slice(0,7),1))return;
- const novas=D.recorrencias.filter(r=>r.tipo!=='parcelada'&&r.inicio.slice(0,7)<=mes&&(!r.fim||r.fim.slice(0,7)>=mes)&&!D.despesas.some(d=>d.recorrencia_id===r.id&&d.data.slice(0,7)===mes))
- .map(r=>{const dt=diaNoMes(mes,r.dia_vencimento||1);return {descricao:r.descricao,valor:r.valor,data:dt,vencimento:dt,situacao:r.valor?'a_pagar':'falta_lancar',categoria_id:r.categoria_id,envelope_id:r.envelope_id,pessoa_id:r.pessoa_id,forma_pagamento:r.forma_pagamento,cartao_conta_id:r.cartao_conta_id,recorrencia_id:r.id}});
+ const novas=[];
+ for(const m of [somaMes(mes,-1),mes])for(const r of D.recorrencias){
+  if(r.tipo==='parcelada'||(m!==mes&&r.forma_pagamento!=='credito')||r.inicio.slice(0,7)>m||(r.fim&&r.fim.slice(0,7)<m)||D.despesas.some(d=>d.recorrencia_id===r.id&&d.data.slice(0,7)===m))continue;
+  const dt=diaNoMes(m,r.dia_vencimento||1);novas.push({descricao:r.descricao,valor:r.valor,data:dt,vencimento:dt,situacao:r.valor?'a_pagar':'falta_lancar',categoria_id:r.categoria_id,envelope_id:r.envelope_id,pessoa_id:r.pessoa_id,forma_pagamento:r.forma_pagamento,cartao_conta_id:r.cartao_conta_id,recorrencia_id:r.id})}
  if(novas.length){await ok(sb.from('despesas').upsert(novas,{onConflict:'recorrencia_id,data',ignoreDuplicates:true}));D.despesas=await ler('despesas')}}
 async function atualizar(){await carregar();await gerar();render()}
 
 /* cálculos */
-const doMes=t=>D[t].filter(x=>(x.data||x.mes).slice(0,7)===mes);
+const mesConta=d=>{const c=d.forma_pagamento==='credito'&&por('cartoes_contas',d.cartao_conta_id);return c?vencFatura(d.data,c):d.data.slice(0,7)};
+const doMes=t=>D[t].filter(x=>(t==='despesas'?mesConta(x):(x.data||x.mes).slice(0,7))===mes);
 function saldo(env,p){const ate=x=>(x.data||x.mes).slice(0,7)<=mes&&x.envelope_id===env;
  const g=D.despesas.filter(d=>ate(d)&&d.pessoa_id===p);
  const recebeu=soma(D.plano_mes.filter(x=>ate(x)&&x.pessoa_id===p))+soma(D.transferencias.filter(x=>ate(x)&&x.para_pessoa_id===p))-soma(D.transferencias.filter(x=>ate(x)&&x.de_pessoa_id===p));
  return {recebeu,gastou:soma(g),resta:recebeu-soma(g),noMes:soma(g.filter(d=>d.data.slice(0,7)===mes))}}
-function vencFatura(d,c){const f=c.dia_fechamento||31,v=c.dia_vencimento||1;let m=d.slice(0,7);if(+d.slice(8)>f)m=somaMes(m,1);if(v<=f)m=somaMes(m,1);return m}
+function vencFatura(d,c){const f=c.dia_fechamento||32,v=c.dia_vencimento||1;let m=d.slice(0,7);if(+d.slice(8)>=f)m=somaMes(m,1);if(v<=f)m=somaMes(m,1);return m}
 function categorias(lista){const m={};lista.forEach(d=>{if(d.valor){const n=nome('categorias',d.categoria_id)||'Sem categoria';m[n]=(m[n]||0)+Number(d.valor)}});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
 
 /* peças */
@@ -135,8 +146,19 @@ lancar(){const x=edit?por('despesas',edit):{data:hoje(),pessoa_id:eu.id},tipo=!e
  ${campo('categoria_id','Categoria','select',x.categoria_id,lista('categorias',x.categoria_id),'Sem categoria')}${campo('forma_pagamento','Como pagou','select',x.forma_pagamento||'pix',FORMAS)}
  ${campo('cartao_conta_id','Qual cartão ou conta','select',x.cartao_conta_id,lista('cartoes_contas',x.cartao_conta_id),'Nenhum')}
  <button class="main">Salvar</button>${edit?`<button type="button" data-apagar="${edit}" style="width:100%;margin-top:8px;background:#fee2e2">Excluir este lançamento</button>`:''}</form>`},
-contas(){const l=doMes('despesas').filter(d=>(rec(d)&&rec(d).tipo!=='parcelada')||(d.forma_pagamento!=='credito'&&d.situacao!=='paga')).sort((a,b)=>a.data.localeCompare(b.data));
- return `<h1>Contas do mês 🧾</h1>${barraMes()}<div class="card">${l.map(d=>{const r=rec(d),fixa=r&&r.tipo!=='parcelada';return `<div style="border-bottom:1px solid #f0ecfa;padding:8px 0">${row(esc(d.descricao),`vence ${dataBR(d.vencimento||d.data)} · ${esc(nome('pessoas',d.pessoa_id)||'Os dois')}`,`<b>${d.valor?R(d.valor):'—'}</b>`)}<div class="acoes">${d.situacao==='falta_lancar'?`<input id="v${d.id}" inputmode="decimal" placeholder="valor" aria-label="Valor de ${esc(d.descricao)}" style="width:110px"><button data-valor="${d.id}">Lançar</button>`:`<button data-pagar="${d.id}" style="background:${situ[d.situacao][1]}">${situ[d.situacao][0]}</button>`}<button data-editar="${d.id}">✏️ Editar</button>${fixa&&!r.fim?`<button data-encerrar="${r.id}">Encerrar</button>`:''}${fixa&&r.fim?`<span class="small">termina em ${nomeMes(r.fim.slice(0,7))}</span>`:''}</div></div>`}).join('')||vazio('Nenhuma conta neste mês. Lance uma despesa fixa ou variável em Lançar.')}</div>`},
+contas(){const todas=doMes('despesas').sort((a,b)=>a.data.localeCompare(b.data)),noCartao=d=>d.forma_pagamento==='credito'&&por('cartoes_contas',d.cartao_conta_id);
+ const l=todas.filter(d=>!noCartao(d)&&(rec(d)||d.situacao!=='paga'));
+ const faturas=D.cartoes_contas.map(c=>({c,it:todas.filter(d=>d.forma_pagamento==='credito'&&d.cartao_conta_id===c.id)})).filter(x=>x.it.length);
+ const tudo=l.concat(faturas.flatMap(x=>x.it)),total=soma(tudo),pago=soma(tudo.filter(d=>d.situacao==='paga'));
+ const encerrar=d=>{const r=rec(d);if(!r||r.tipo==='parcelada')return '';return r.fim?`<span class="small">termina em ${nomeMes(r.fim.slice(0,7))}</span>`:`<button class="leve" data-encerrar="${r.id}">Encerrar</button>`};
+ const conta=d=>`<div class="conta ${d.situacao}"><div class="topo"><div><b>${esc(d.descricao)}</b><div class="small">vence ${dataBR(d.vencimento||d.data)} · ${esc(nome('pessoas',d.pessoa_id)||'Os dois')}</div></div><b class="valor">${d.valor?R(d.valor):'—'}</b></div>
+  <div class="botoes">${d.situacao==='falta_lancar'?`<input id="v${d.id}" inputmode="decimal" placeholder="Quanto veio?" aria-label="Valor de ${esc(d.descricao)}"><button data-valor="${d.id}">Lançar</button>`:`<button data-pagar="${d.id}">${d.situacao==='paga'?'Desfazer':'✔ Paguei'}</button>`}<button class="leve" data-editar="${d.id}" aria-label="Editar ${esc(d.descricao)}">✏️</button>${encerrar(d)}</div></div>`;
+ const grupo=(titulo,sit)=>{const g=l.filter(d=>d.situacao===sit);return g.length?`<h2 class="grupo">${titulo} <span>${g.length} · ${R(soma(g))}</span></h2>${g.map(conta).join('')}`:''};
+ const fat=faturas.map(({c,it})=>{const paga=it.every(d=>d.situacao==='paga');return `<div class="conta ${paga?'paga':'cartao'}"><div class="topo"><div><b>💳 ${esc(c.nome)}</b><div class="small">vence dia ${c.dia_vencimento||'?'} · ${it.length} compra(s)${paga?' · paga ✅':''}</div></div><b class="valor">${R(soma(it))}</b></div>
+  ${paga?'':`<div class="botoes"><button data-pagarfat="${c.id}" data-f="${mes}">✔ Paguei a fatura</button></div>`}
+  <details><summary>Ver compras</summary>${it.map(d=>{const r=rec(d);return `<div class="item"><span>${esc(d.descricao)}<br><span class="small">${dataBR(d.data)}${r?.tipo==='parcelada'?` · parcela ${d.parcela} de ${r.total_parcelas}`:r?' · todo mês':''}</span></span><span class="acoes"><b>${d.valor?R(d.valor):'—'}</b><button class="leve" data-editar="${d.id}" aria-label="Editar ${esc(d.descricao)}">✏️</button>${encerrar(d)}</span></div>`}).join('')}</details></div>`}).join('');
+ return `<h1>Contas do mês 🧾</h1>${barraMes()}<div class="card hero"><div>Falta pagar</div><div class="big">${R(total-pago)}</div>${bar(total?pago/total*100:0,'#4ade80')}<div class="small">Pago ${R(pago)} de ${R(total)}</div></div>
+ ${grupo('⚠️ Falta o valor','falta_lancar')}${fat?`<h2 class="grupo">💳 Cartões <span>${R(soma(faturas.flatMap(x=>x.it)))}</span></h2>${fat}`:''}${grupo('⏳ A pagar','a_pagar')}${grupo('✅ Pagas','paga')}${tudo.length?'':`<div class="card">${vazio('Nenhuma conta neste mês.')}</div>`}`},
 cartoes(){const cs=D.cartoes_contas.filter(c=>c.tipo==='cartao'&&c.ativo);if(!cs.length)return `<h1>Cartões 💳</h1><div class="card">Cadastre um cartão em <b>Mais → Cartões e contas</b>.</div>`;
  const c=cs.find(x=>x.id==cartao)||cs[0],atual=vencFatura(hoje(),c),f=fatura||atual,todas=D.despesas.filter(d=>d.cartao_conta_id===c.id&&d.forma_pagamento==='credito'),itens=todas.filter(d=>vencFatura(d.data,c)===f),paga=itens.length&&itens.every(d=>d.situacao==='paga');
  return `<h1>Cartões 💳</h1><div class="acoes" style="justify-content:flex-start;margin-bottom:10px">${cs.map(x=>`<button data-cartao="${x.id}" class="${x===c?'on':''}">${esc(x.nome)}</button>`).join('')}</div>
@@ -151,7 +173,7 @@ mais(){if(cad)return telaCad();
 relatorios(){const todas=doMes('despesas'),l=todas.filter(d=>!filtro||d.pessoa_id==filtro).sort((a,b)=>a.data.localeCompare(b.data));
  return `<h1>Relatórios 📈</h1>${barraMes()}<div class="acoes" style="justify-content:flex-start;margin-bottom:10px"><button data-filtro="" class="${filtro?'':'on'}">Os dois</button>${D.pessoas.map(p=>`<button data-filtro="${p.id}" class="${filtro==p.id?'on':''}">${esc(p.nome)}</button>`).join('')}</div>
  <div class="card"><h2>Por categoria</h2>${donut(categorias(l))}</div><div class="card"><h2>Gasto por pessoa</h2>${colunas(D.pessoas.map(p=>[p.nome,soma(todas.filter(d=>d.pessoa_id===p.id))]))}</div>
- <div class="card"><h2>Últimos 6 meses</h2>${colunas([-5,-4,-3,-2,-1,0].map(n=>{const m=somaMes(mes,n);return [nomeMes(m).slice(0,3),soma(D.despesas.filter(d=>d.data.slice(0,7)===m&&(!filtro||d.pessoa_id==filtro)))]}))}</div>
+ <div class="card"><h2>Últimos 6 meses</h2>${colunas([-5,-4,-3,-2,-1,0].map(n=>{const m=somaMes(mes,n);return [nomeMes(m).slice(0,3),soma(D.despesas.filter(d=>mesConta(d)===m&&(!filtro||d.pessoa_id==filtro)))]}))}</div>
  <div class="card"><h2>Extrato · ${R(soma(l))}</h2>${l.map(itemDespesa).join('')||vazio('Sem lançamentos.')}</div><button class="main" data-csv="1">Baixar para Excel (CSV)</button>`}
 };
 const bar=(p,c)=>`<div class="bar"><i style="width:${Math.max(0,Math.min(100,p))}%;background:${c}"></i></div>`;
