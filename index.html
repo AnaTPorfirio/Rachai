@@ -44,7 +44,7 @@ nav button.on{background:#ede9fe;color:#6d28d9}
 .conta .topo{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.conta .valor{white-space:nowrap;font-size:16px}
 .conta .botoes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;margin-top:4px}.conta .botoes button{padding:6px 10px;font-size:12px;margin:0;min-height:32px}.conta .botoes input{width:130px;margin:0}
 .conta button.leve,.item button.leve{background:transparent;opacity:.7}
-.conta details{margin-top:10px}.conta summary{cursor:pointer;font-size:13px;font-weight:700;color:#7c3aed}
+.conta details{margin-top:10px}.conta details label{display:block;font-size:12px;margin-top:8px}.conta summary{cursor:pointer;font-size:13px;font-weight:700;color:#7c3aed}
 .item{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #f0ecfa;font-size:14px}
 </style>
 </head>
@@ -97,7 +97,7 @@ function saldo(env,p){const ate=x=>(x.data||x.mes).slice(0,7)<=mes&&x.envelope_i
  const recebeu=soma(D.plano_mes.filter(x=>ate(x)&&x.pessoa_id===p))+soma(D.transferencias.filter(x=>ate(x)&&x.para_pessoa_id===p))-soma(D.transferencias.filter(x=>ate(x)&&x.de_pessoa_id===p));
  return {recebeu,gastou:soma(g),resta:recebeu-soma(g),noMes:soma(g.filter(d=>d.data.slice(0,7)===mes))}}
 function vencFatura(d,c){const f=c.dia_fechamento||32,v=c.dia_vencimento||1;let m=d.slice(0,7);if(+d.slice(8)>=f)m=somaMes(m,1);if(v<=f)m=somaMes(m,1);return m}
-function categorias(lista){const m={};lista.forEach(d=>{if(d.valor){const n=nome('categorias',d.categoria_id)||'Sem categoria';m[n]=(m[n]||0)+Number(d.valor)}});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
+function categorias(lista){const m={};lista.forEach(d=>{if(d.valor>0){const n=nome('categorias',d.categoria_id)||'Sem categoria';m[n]=(m[n]||0)+Number(d.valor)}});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
 
 /* peças */
 const row=(a,b,c)=>`<div class="row"><span>${a}<br><span class="small">${b}</span></span>${c}</div>`;
@@ -114,6 +114,12 @@ function campo(k,rotulo,tipo,v,op,branco){const id='f_'+k;
 const situ={paga:['Paga ✅','#dcfce7'],a_pagar:['A pagar','#fef3c7'],falta_lancar:['Falta lançar ⚠️','#fee2e2']};
 const itemDespesa=d=>{const r=rec(d),q=nome('pessoas',d.pessoa_id);
  return row(esc(d.descricao),[dataBR(d.data),r?.tipo==='parcelada'?`parcela ${d.parcela} de ${r.total_parcelas}`:'',esc(q),esc(nome('envelopes',d.envelope_id)),esc(nome('cartoes_contas',d.cartao_conta_id))].filter(Boolean).join(' · '),`<span class="acoes"><b>${d.valor?R(d.valor):'—'}</b><button data-editar="${d.id}" aria-label="Editar ${esc(d.descricao)}">✏️</button></span>`)};
+
+/* cartão: pagamentos feitos antes do vencimento (linhas negativas; "vencimento" guarda o dia do pagamento) */
+function adiantado(c,it,f){const pg=it.filter(d=>d.valor<0),compras=soma(it.filter(d=>d.valor>0)),pago=-soma(pg),id=`${c.id}`;
+ return `${pg.length?`<div class="item"><span>Compras</span><b>${R(compras)}</b></div><div class="item"><span>Já paguei adiantado</span><b style="color:#16a34a">- ${R(pago)}</b></div><div class="item"><span><b>Falta</b></span><b>${R(compras-pago)}</b></div>`:''}
+ <details><summary>💸 Paguei adiantado</summary>${pg.map(d=>`<div class="item"><span>Pago em ${dataBR(d.vencimento||d.data)}</span><span class="acoes"><b>${R(-d.valor)}</b><button class="leve" data-delpg="${d.id}" aria-label="Excluir pagamento">🗑️</button></span></div>`).join('')}
+ <label for="pv${id}">Quanto paguei</label><input id="pv${id}" inputmode="decimal" placeholder="0,00"><label for="pd${id}">Quando paguei</label><input id="pd${id}" type="date" value="${hoje()}"><div class="botoes"><button data-adiantar="${id}" data-f="${f}">Salvar pagamento</button></div></details>`}
 
 /* cadastros */
 const pessoas=()=>D.pessoas.map(p=>[p.id,p.nome]);
@@ -149,15 +155,16 @@ lancar(){const x=edit?por('despesas',edit):{data:hoje(),pessoa_id:eu.id},tipo=!e
 contas(){const todas=doMes('despesas').sort((a,b)=>a.data.localeCompare(b.data)),noCartao=d=>d.forma_pagamento==='credito'&&por('cartoes_contas',d.cartao_conta_id);
  const l=todas.filter(d=>!noCartao(d)&&(rec(d)||d.situacao!=='paga'));
  const faturas=D.cartoes_contas.map(c=>({c,it:todas.filter(d=>d.forma_pagamento==='credito'&&d.cartao_conta_id===c.id)})).filter(x=>x.it.length);
- const tudo=l.concat(faturas.flatMap(x=>x.it)),total=soma(tudo),pago=soma(tudo.filter(d=>d.situacao==='paga'));
+ const tudo=l.concat(faturas.flatMap(x=>x.it)),total=soma(tudo.filter(d=>d.valor>0)),falta=soma(tudo.filter(d=>d.situacao!=='paga')),pago=total-falta;
  const encerrar=d=>{const r=rec(d);if(!r||r.tipo==='parcelada')return '';return r.fim?`<span class="small">termina em ${nomeMes(r.fim.slice(0,7))}</span>`:`<button class="leve" data-encerrar="${r.id}">Encerrar</button>`};
  const conta=d=>`<div class="conta ${d.situacao}"><div class="topo"><div><b>${esc(d.descricao)}</b><div class="small">vence ${dataBR(d.vencimento||d.data)} · ${esc(nome('pessoas',d.pessoa_id)||'Os dois')}</div></div><b class="valor">${d.valor?R(d.valor):'—'}</b></div>
   <div class="botoes">${d.situacao==='falta_lancar'?`<input id="v${d.id}" inputmode="decimal" placeholder="Quanto veio?" aria-label="Valor de ${esc(d.descricao)}"><button data-valor="${d.id}">Lançar</button>`:`<button data-pagar="${d.id}">${d.situacao==='paga'?'Desfazer':'✔ Paguei'}</button>`}<button class="leve" data-editar="${d.id}" aria-label="Editar ${esc(d.descricao)}">✏️</button>${encerrar(d)}</div></div>`;
  const grupo=(titulo,sit)=>{const g=l.filter(d=>d.situacao===sit);return g.length?`<h2 class="grupo">${titulo} <span>${g.length} · ${R(soma(g))}</span></h2>${g.map(conta).join('')}`:''};
- const fat=faturas.map(({c,it})=>{const paga=it.every(d=>d.situacao==='paga');return `<div class="conta ${paga?'paga':'cartao'}"><div class="topo"><div><b>💳 ${esc(c.nome)}</b><div class="small">vence dia ${c.dia_vencimento||'?'} · ${it.length} compra(s)${paga?' · paga ✅':''}</div></div><b class="valor">${R(soma(it))}</b></div>
+ const fat=faturas.map(({c,it})=>{const paga=it.every(d=>d.situacao==='paga');return `<div class="conta ${paga?'paga':'cartao'}"><div class="topo"><div><b>💳 ${esc(c.nome)}</b><div class="small">vence dia ${c.dia_vencimento||'?'} · ${it.filter(d=>!(d.valor<0)).length} compra(s)${paga?' · paga ✅':''}</div></div><b class="valor">${R(soma(it))}</b></div>
   ${paga?'':`<div class="botoes"><button data-pagarfat="${c.id}" data-f="${mes}">✔ Paguei a fatura</button></div>`}
-  <details><summary>Ver compras</summary>${it.map(d=>{const r=rec(d);return `<div class="item"><span>${esc(d.descricao)}<br><span class="small">${dataBR(d.data)}${r?.tipo==='parcelada'?` · parcela ${d.parcela} de ${r.total_parcelas}`:r?' · todo mês':''}</span></span><span class="acoes"><b>${d.valor?R(d.valor):'—'}</b><button class="leve" data-editar="${d.id}" aria-label="Editar ${esc(d.descricao)}">✏️</button>${encerrar(d)}</span></div>`}).join('')}</details></div>`}).join('');
- return `<h1>Contas do mês 🧾</h1>${barraMes()}<div class="card hero"><div>Falta pagar</div><div class="big">${R(total-pago)}</div>${bar(total?pago/total*100:0,'#4ade80')}<div class="small">Pago ${R(pago)} de ${R(total)}</div></div>
+  ${adiantado(c,it,mes)}
+  <details><summary>Ver compras</summary>${it.filter(d=>!(d.valor<0)).map(d=>{const r=rec(d);return `<div class="item"><span>${esc(d.descricao)}<br><span class="small">${dataBR(d.data)}${r?.tipo==='parcelada'?` · parcela ${d.parcela} de ${r.total_parcelas}`:r?' · todo mês':''}</span></span><span class="acoes"><b>${d.valor?R(d.valor):'—'}</b><button class="leve" data-editar="${d.id}" aria-label="Editar ${esc(d.descricao)}">✏️</button>${encerrar(d)}</span></div>`}).join('')}</details></div>`}).join('');
+ return `<h1>Contas do mês 🧾</h1>${barraMes()}<div class="card hero"><div>Falta pagar</div><div class="big">${R(falta)}</div>${bar(total?pago/total*100:0,'#4ade80')}<div class="small">Pago ${R(pago)} de ${R(total)}</div></div>
  ${grupo('⚠️ Falta o valor','falta_lancar')}${fat?`<h2 class="grupo">💳 Cartões <span>${R(soma(faturas.flatMap(x=>x.it)))}</span></h2>${fat}`:''}${grupo('⏳ A pagar','a_pagar')}${grupo('✅ Pagas','paga')}${tudo.length?'':`<div class="card">${vazio('Nenhuma conta neste mês.')}</div>`}`},
 cartoes(){const cs=D.cartoes_contas.filter(c=>c.tipo==='cartao'&&c.ativo);if(!cs.length)return `<h1>Cartões 💳</h1><div class="card">Cadastre um cartão em <b>Mais → Cartões e contas</b>.</div>`;
  const c=cs.find(x=>x.id==cartao)||cs[0],atual=vencFatura(hoje(),c),f=fatura||atual,todas=D.despesas.filter(d=>d.cartao_conta_id===c.id&&d.forma_pagamento==='credito'),itens=todas.filter(d=>vencFatura(d.data,c)===f),paga=itens.length&&itens.every(d=>d.situacao==='paga');
@@ -165,7 +172,8 @@ cartoes(){const cs=D.cartoes_contas.filter(c=>c.tipo==='cartao'&&c.ativo);if(!cs
  <div class="mes"><button data-fat="-1" aria-label="Fatura anterior">‹</button><span>vence em ${nomeMes(f)}</span><button data-fat="1" aria-label="Próxima fatura">›</button></div>
  <div class="card hero"><div>${paga?'Fatura paga ✅':f===atual?'Fatura aberta':f>atual?'Fatura futura':'Fatura fechada'}</div><div class="big">${R(soma(itens))}</div><div class="small">Fecha dia ${c.dia_fechamento||'?'} · vence dia ${c.dia_vencimento||'?'}</div></div>
  ${itens.length&&!paga?`<button class="main" data-pagarfat="${c.id}" data-f="${f}" style="margin:0 0 12px">Marcar fatura como paga</button>`:''}
- <div class="card"><h2>Extrato</h2>${itens.map(itemDespesa).join('')||vazio('Nada nesta fatura.')}</div>
+ ${itens.length?`<div class="conta cartao">${adiantado(c,itens,f)}</div>`:''}
+ <div class="card"><h2>Extrato</h2>${itens.filter(d=>!(d.valor<0)).map(itemDespesa).join('')||vazio('Nada nesta fatura.')}</div>
  <div class="card"><h2>📊 Próximas faturas</h2>${colunas([1,2,3].map(n=>{const m=somaMes(atual,n);return [nomeMes(m).slice(0,3),soma(todas.filter(d=>vencFatura(d.data,c)===m))]}))}</div>`},
 mais(){if(cad)return telaCad();
  return `<h1>Mais ⚙️</h1><div class="card"><button class="main" data-ir="relatorios" style="margin:0">📈 Relatórios e extrato</button></div><div class="card">${Object.entries(CAD).map(([k,c])=>`<button data-cad="${k}" style="width:100%;margin:4px 0;text-align:left">${c.t}</button>`).join('')}</div>
@@ -231,6 +239,14 @@ async function clique(b){const d=b.dataset;
  else if(d.pagar){const x=por('despesas',d.pagar);await ok(sb.from('despesas').update({situacao:x.situacao==='paga'?'a_pagar':'paga'}).eq('id',x.id));return atualizar()}
  else if(d.valor){const v=num($('#v'+d.valor).value);if(!(v>0))return aviso('Informe o valor.');await ok(sb.from('despesas').update({valor:v,situacao:'a_pagar'}).eq('id',+d.valor));return atualizar()}
  else if(d.pagarfat){const c=por('cartoes_contas',d.pagarfat);for(const x of D.despesas.filter(x=>x.cartao_conta_id===c.id&&x.forma_pagamento==='credito'&&x.valor&&vencFatura(x.data,c)===d.f))await ok(sb.from('despesas').update({situacao:'paga'}).eq('id',x.id));return atualizar()}
+ else if(d.adiantar){const c=por('cartoes_contas',d.adiantar),v=num($('#pv'+c.id).value),quando=$('#pd'+c.id).value;
+  if(!(v>0))return aviso('Informe quanto você pagou.');if(!quando)return aviso('Informe quando pagou.');
+  const it=D.despesas.filter(x=>x.forma_pagamento==='credito'&&x.cartao_conta_id===c.id&&x.valor>0&&vencFatura(x.data,c)===d.f).sort((a,b)=>a.data.localeCompare(b.data));
+  if(!it.length)return aviso('Essa fatura não tem compras.');
+  if(v>soma(D.despesas.filter(x=>x.forma_pagamento==='credito'&&x.cartao_conta_id===c.id&&vencFatura(x.data,c)===d.f)))return aviso('O valor é maior do que falta na fatura.');
+  await ok(sb.from('despesas').insert({descricao:'Pagamento adiantado',valor:-v,data:it[it.length-1].data,vencimento:quando,situacao:'a_pagar',forma_pagamento:'credito',cartao_conta_id:c.id}));
+  await atualizar();return aviso('Pagamento registrado ✅')}
+ else if(d.delpg){if(!confirm('Excluir este pagamento?'))return;await ok(sb.from('despesas').delete().eq('id',+d.delpg));return atualizar()}
  else if(d.encerrar){if(!confirm('Encerrar depois deste mês?'))return;const fim=diaNoMes(mes,31);await ok(sb.from('recorrencias').update({fim}).eq('id',+d.encerrar));await ok(sb.from('despesas').delete().eq('recorrencia_id',+d.encerrar).gt('data',fim).neq('situacao','paga'));return atualizar()}
  else if(d.apagar){const x=por('despesas',d.apagar),r=rec(x);
   if(r&&r.tipo!=='parcelada')return aviso('Conta que se repete: use "Encerrar" na tela Contas.');
